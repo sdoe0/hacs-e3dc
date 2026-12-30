@@ -100,6 +100,9 @@ SERVICE_SET_POWER_LIMITS = "set_power_limits"
 SERVICE_MANUAL_CHARGE = "manual_charge"
 SERVICE_SET_WALLBOX_MAX_CHARGE_CURRENT = "set_wallbox_max_charge_current"
 SERVICE_SET_POWER_MODE = "set_power_mode"
+SERVICE_MYPV_BOOST = "mypv_boost"
+SERVICE_MYPV_SET_WINDOW = "mypv_set_window"
+SERVICE_SEND_TELEGRAM = "send_telegram"
 MAX_WALLBOXES_POSSIBLE = 8  # 8 is the maximum according to RSCP Specification
 
 PLATFORMS: list[Platform] = [
@@ -108,6 +111,7 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
     Platform.BUTTON,
     Platform.NUMBER,
+    Platform.SELECT,
 ]
 
 

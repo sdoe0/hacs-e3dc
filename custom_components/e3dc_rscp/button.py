@@ -17,6 +17,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import E3DCCoordinator
+from .mypv_entity import (
+    BUTTONS as MYPV_BUTTONS,
+    MyPvBoostButton,
+    async_add_mypv_entities,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,6 +91,15 @@ async def async_setup_entry(
         )
 
     async_add_entities(entities)
+    async_add_mypv_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        lambda coordinator, serial: [
+            MyPvBoostButton(coordinator, serial, description)
+            for description in MYPV_BUTTONS
+        ],
+    )
 
 
 class E3DCButton(CoordinatorEntity, ButtonEntity):

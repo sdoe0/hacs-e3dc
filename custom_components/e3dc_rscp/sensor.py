@@ -29,6 +29,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -40,6 +41,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import E3DCCoordinator, UPDATE_STATUS_OPTIONS
+from .mypv_entity import SENSORS as MYPV_SENSORS, MyPvSensor, async_add_mypv_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1363,16 +1365,28 @@ async def async_setup_entry(
             E3DCSensor(coordinator, sgready_numeric_description, entry.unique_id)
         )
 
+    translations: dict[str, str] = await async_get_translations(
+        hass, hass.config.language, "entity", {DOMAIN}
+    )
+
     # Add Sensor descriptions for additional powermeters, skip root PM
     for powermeter_config in coordinator.proxy.e3dc_config["powermeters"]:
         if powermeter_config["type"] == PowermeterType.PM_TYPE_ROOT.value:
             continue
 
+        # The key ends with the index of the powermeter, the translations do not know it
+        translation_key: str = powermeter_config["key"].rpartition("-")[0]
+        # The names of the phases contain the name of the powermeter
+        meter_name: str = translations.get(
+            f"component.{DOMAIN}.entity.sensor.{translation_key}.name",
+            powermeter_config["name"],
+        )
+
         energy_description = E3DCSensorEntityDescription(
             has_entity_name=True,
             name=powermeter_config["name"] + " - total",
             key=powermeter_config["key"] + "-total",
-            translation_key=powermeter_config["key"] + "-total",
+            translation_key=translation_key + "-total",
             icon="mdi:meter-electric",
             native_unit_of_measurement=UnitOfEnergy.WATT_HOUR,
             suggested_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -1386,7 +1400,7 @@ async def async_setup_entry(
             has_entity_name=True,
             name=powermeter_config["name"],
             key=powermeter_config["key"],
-            translation_key=powermeter_config["key"],
+            translation_key=translation_key,
             icon="mdi:meter-electric",
             native_unit_of_measurement=UnitOfPower.WATT,
             suggested_unit_of_measurement=UnitOfPower.KILO_WATT,
@@ -1401,7 +1415,7 @@ async def async_setup_entry(
                 has_entity_name=True,
                 translation_key="powermeter-phase",
                 translation_placeholders={
-                    "meter": powermeter_config["name"],
+                    "meter": meter_name,
                     "phase": phase[-1],
                 },
                 key=f"{powermeter_config['key']}-{phase}",
@@ -1418,7 +1432,7 @@ async def async_setup_entry(
                 has_entity_name=True,
                 translation_key="powermeter-voltage-phase",
                 translation_placeholders={
-                    "meter": powermeter_config["name"],
+                    "meter": meter_name,
                     "phase": phase[-1],
                 },
                 key=f"{powermeter_config['key']}-voltage-{phase}",
@@ -1436,7 +1450,7 @@ async def async_setup_entry(
                 has_entity_name=True,
                 translation_key="powermeter-energy-phase",
                 translation_placeholders={
-                    "meter": powermeter_config["name"],
+                    "meter": meter_name,
                     "phase": phase[-1],
                 },
                 key=f"{powermeter_config['key']}-energy-{phase}",
@@ -1831,6 +1845,14 @@ async def async_setup_entry(
         )
 
     async_add_entities(entities)
+    async_add_mypv_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        lambda coordinator, serial: [
+            MyPvSensor(coordinator, serial, description) for description in MYPV_SENSORS
+        ],
+    )
 
 
 def _format_error_time(raw: Any) -> str:

@@ -17,6 +17,10 @@ the header. This mirrors the intended usage of ``decrypt()`` -- it
 already tracks IV chaining and left-over partial blocks across calls,
 it was just never invoked more than once by ``_receive``.
 
+It also restores zeros at the end of a frame. ``decrypt()`` removes the
+padding by stripping all trailing zeros, although they may belong to the
+frame: every 256th checksum ends with a zero on average.
+
 A fix has been proposed upstream:
 https://github.com/fsantini/python-e3dc (see PR referenced in the
 hacs-e3dc changelog). This module can be dropped once python-e3dc
@@ -30,6 +34,7 @@ import logging
 import struct
 
 from e3dc import _e3dc_rscp_local
+from e3dc._RSCPEncryptDecrypt import BLOCK_SIZE
 from e3dc._rscpLib import endianSwapUint16, rscpDecode
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,12 +47,12 @@ _HEADER_SIZE = struct.calcsize(_HEADER_FMT)
 _CRC_SIZE = struct.calcsize("<I")
 
 
-def _receive_full_frame(self: _e3dc_rscp_local.E3DC_RSCP_local):
+def receive_frame(rscp: _e3dc_rscp_local.E3DC_RSCP_local) -> bytes:
     """Read and decrypt a complete RSCP frame, looping over ``recv()``.
 
-    Replacement for ``E3DC_RSCP_local._receive`` that keeps reading
-    until the full encrypted frame has arrived, instead of assuming a
-    single ``socket.recv()`` call returns it all.
+    Keeps reading until the full encrypted frame has arrived, instead of
+    assuming a single ``socket.recv()`` call returns it all. The returned
+    frame contains neither padding nor any other data behind it.
 
     ``RSCPEncryptDecrypt.decrypt()`` is stateful across calls, but its
     default (``previouslyProcessedData=None``) bookkeeping only tracks
@@ -56,21 +61,23 @@ def _receive_full_frame(self: _e3dc_rscp_local.E3DC_RSCP_local):
     (non-block-aligned) leftover, which silently corrupts the result
     for three or more reads. To stay correct regardless of how many
     reads are needed, we re-decrypt the whole accumulated ciphertext
-    from scratch on a throwaway copy of the encrypt/decrypt state on
-    every iteration, and only commit the real, persistent
-    ``self.encdec`` state once we know the full frame is available --
-    matching exactly what would happen if it had arrived in one read.
+    from scratch on a copy of the encrypt/decrypt state on every
+    iteration, and only keep this copy as the persistent ``rscp.encdec``
+    state once we know the full frame is available -- matching exactly
+    what would happen if it had arrived in one read.
     """
     ciphertext = b""
 
     while True:
-        chunk = self.socket.recv(_e3dc_rscp_local.BUFFER_SIZE)
+        chunk = rscp.socket.recv(_e3dc_rscp_local.BUFFER_SIZE)
         if len(chunk) == 0:
             raise _e3dc_rscp_local.RSCPKeyError
         ciphertext += chunk
 
-        probe_encdec = copy.copy(self.encdec)
-        plaintext = probe_encdec.decrypt(ciphertext)
+        probe_encdec = copy.copy(rscp.encdec)
+        # Only complete blocks are decrypted, add the zeros stripped from them.
+        received = len(ciphertext) // BLOCK_SIZE * BLOCK_SIZE
+        plaintext = probe_encdec.decrypt(ciphertext).ljust(received, b"\x00")
 
         if len(plaintext) < _HEADER_SIZE:
             continue
@@ -87,16 +94,21 @@ def _receive_full_frame(self: _e3dc_rscp_local.E3DC_RSCP_local):
                     "multiple reads.",
                     len(ciphertext),
                 )
-            # Advance the real, persistent decrypt state exactly once,
-            # as if the full ciphertext had arrived in a single read.
-            final_plaintext = self.encdec.decrypt(ciphertext)
-            return rscpDecode(final_plaintext)[0]
+            # Advance the persistent decrypt state exactly once, as if the
+            # full ciphertext had arrived in a single read.
+            rscp.encdec = probe_encdec
+            return plaintext[:needed]
 
         _LOGGER.debug(
             "RSCP frame reassembly: got %d/%d bytes, reading more",
             len(plaintext),
             needed,
         )
+
+
+def _receive_full_frame(self: _e3dc_rscp_local.E3DC_RSCP_local):
+    """Receive a message, replaces ``E3DC_RSCP_local._receive``."""
+    return rscpDecode(receive_frame(self))[0]
 
 
 def patch_rscp_frame_reassembly() -> None:

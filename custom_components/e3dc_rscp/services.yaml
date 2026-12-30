@@ -105,3 +105,113 @@ set_power_mode:
           unit_of_measurement: W
           mode: box
           step: 100
+
+mypv_boost:
+  fields:
+    device_id:
+      required: true
+      example: "64d3b74a1bcf319288844ff9e93e4010"
+      selector:
+        device:
+          filter:
+            integration: e3dc_rscp
+            manufacturer: my-PV
+    duration:
+      required: false
+      default: 15
+      example: "15"
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+          mode: box
+
+mypv_set_window:
+  fields:
+    device_id:
+      required: true
+      example: "64d3b74a1bcf319288844ff9e93e4010"
+      selector:
+        device:
+          filter:
+            integration: e3dc_rscp
+            manufacturer: my-PV
+    window:
+      required: true
+      example: "1"
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    active:
+      required: false
+      example: "true"
+      selector:
+        boolean:
+    weekdays:
+      required: false
+      example: '["mon", "tue"]'
+      selector:
+        select:
+          multiple: true
+          translation_key: weekdays
+          options:
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+            - sun
+    start:
+      required: false
+      example: "06:00:00"
+      selector:
+        time:
+    stop:
+      required: false
+      example: "09:00:00"
+      selector:
+        time:
+    temperature:
+      required: false
+      example: "45"
+      selector:
+        number:
+          min: 35
+          max: 65
+          unit_of_measurement: "°C"
+          mode: box
+
+send_telegram:
+  fields:
+    device_id:
+      required: true
+      example: "64d3b74a1bcf319288844ff9e93e4010"
+      selector:
+        device:
+          filter:
+            integration: e3dc_rscp
+    tag:
+      required: true
+      example: "MYPV_REQ_LIST_DEVICES"
+      selector:
+        text:
+    type:
+      required: false
+      example: "UChar8"
+      selector:
+        text:
+    value:
+      required: false
+      example: "1"
+      selector:
+        object:
+    allow_write:
+      required: false
+      default: false
+      example: "false"
+      selector:
+        boolean:

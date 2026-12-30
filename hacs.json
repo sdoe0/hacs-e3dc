@@ -1,8 +1,5 @@
 {
-    "filename": "hacs-e3dc_rscp.zip",
-    "hide_default_branch": true,
     "homeassistant": "2026.10.0",
-    "name": "E3DC Remote Storage Control Protocol (Git)",
-    "render_readme": true,
-    "zip_release": true
+    "name": "E3DC RSCP - Extended",
+    "render_readme": true
 }

@@ -152,6 +152,17 @@
                 "3": "Charging",
                 "4": "Charging from grid"
             }
+        },
+        "weekdays": {
+            "options": {
+                "mon": "Monday",
+                "tue": "Tuesday",
+                "wed": "Wednesday",
+                "thu": "Thursday",
+                "fri": "Friday",
+                "sat": "Saturday",
+                "sun": "Sunday"
+            }
         }
     },
     "entity": {
@@ -826,6 +837,15 @@
             "farm-additional": {
                 "name": "Farm additional powermeter"
             },
+            "data-display": {
+                "name": "Data display powermeter"
+            },
+            "regulation-bypass": {
+                "name": "Regulation bypass powermeter"
+            },
+            "additional-production-no-storage": {
+                "name": "Additional production (no storage)"
+            },
             "undefined-total": {
                 "name": "Undefined Powermeter - total"
             },
@@ -852,6 +872,15 @@
             },
             "farm-additional-total": {
                 "name": "Farm additional powermeter - total"
+            },
+            "data-display-total": {
+                "name": "Data display powermeter - total"
+            },
+            "regulation-bypass-total": {
+                "name": "Regulation bypass powermeter - total"
+            },
+            "additional-production-no-storage-total": {
+                "name": "Additional production (no storage) - total"
             },
             "wallbox-app-software": {
                 "name": "App software"
@@ -915,6 +944,33 @@
             },
             "sgready-numeric-state": {
                 "name": "SG Ready numeric"
+            },
+            "mypv-temperature": {
+                "name": "Water temperature"
+            },
+            "mypv-temperature-max": {
+                "name": "Maximum temperature"
+            },
+            "mypv-power": {
+                "name": "Power"
+            },
+            "mypv-status": {
+                "name": "Status",
+                "state": {
+                    "0": "Not connected",
+                    "1": "Switched off",
+                    "2": "Heating",
+                    "3": "Standby",
+                    "4": "Boost",
+                    "5": "Heating finished",
+                    "6": "Legionella protection",
+                    "7": "Boost",
+                    "9": "Setup",
+                    "21": "Error"
+                }
+            },
+            "mypv-windows": {
+                "name": "Active time windows"
             }
         },
         "switch": {
@@ -950,6 +1006,9 @@
                     "on": "Blocked",
                     "off": "Allowed"
                 }
+            },
+            "mypv-enabled": {
+                "name": "Control by E3DC"
             }
         },
         "button": {
@@ -958,6 +1017,12 @@
             },
             "wallbox-toggle-wallbox-phases": {
                 "name": "Toggle phases"
+            },
+            "mypv-boost-start": {
+                "name": "Boost 15 minutes"
+            },
+            "mypv-boost-stop": {
+                "name": "Stop boost"
             }
         },
         "number": {
@@ -969,6 +1034,16 @@
             },
             "emergency-power-reserve": {
                 "name": "Emergency power reserve"
+            }
+        },
+        "select": {
+            "mypv-control-mode": {
+                "name": "Surplus mode",
+                "state": {
+                    "feed_in": "Power that would be fed in",
+                    "curtailed": "Power that would be curtailed",
+                    "no_surplus": "No surplus"
+                }
             }
         }
     },
@@ -1044,6 +1119,80 @@
                 "power_value": {
                     "name": "Charge power (W)",
                     "description": "Amount to charge in W."
+                }
+            }
+        },
+        "mypv_boost": {
+            "name": "Boost my-PV heater",
+            "description": "Heats with full power for the given time, no matter whether there is surplus. This may draw power from the grid. The maximum temperature set on the device still applies.",
+            "fields": {
+                "device_id": {
+                    "name": "my-PV Device ID",
+                    "description": "Device ID of the my-PV device, not the one of the E3DC."
+                },
+                "duration": {
+                    "name": "Duration (min)",
+                    "description": "Duration of the boost in minutes, zero stops a running boost."
+                }
+            }
+        },
+        "mypv_set_window": {
+            "name": "Change my-PV time window",
+            "description": "Changes an existing time window in which the E3DC guarantees a minimum water temperature. Settings which are not specified remain unchanged. This may draw power from the grid.",
+            "fields": {
+                "device_id": {
+                    "name": "my-PV Device ID",
+                    "description": "Device ID of the my-PV device, not the one of the E3DC."
+                },
+                "window": {
+                    "name": "Window",
+                    "description": "Number of the time window, see the attributes of the sensor for active time windows."
+                },
+                "active": {
+                    "name": "Active",
+                    "description": "Turns the time window on or off."
+                },
+                "weekdays": {
+                    "name": "Weekdays",
+                    "description": "Days on which the time window applies."
+                },
+                "start": {
+                    "name": "Start",
+                    "description": "Begin of the time window."
+                },
+                "stop": {
+                    "name": "Stop",
+                    "description": "End of the time window."
+                },
+                "temperature": {
+                    "name": "Temperature (°C)",
+                    "description": "Minimum water temperature during the time window, from 35 to 65 °C."
+                }
+            }
+        },
+        "send_telegram": {
+            "name": "Send RSCP telegram",
+            "description": "Sends any RSCP request to the E3DC and returns the answer. Use this feature at your own risk, telegrams can change the settings of your E3DC.",
+            "fields": {
+                "device_id": {
+                    "name": "E3DC Device ID",
+                    "description": "E3DC Device ID, take it either from the YAML-Mode on the website of out of the URL of the device configuration page."
+                },
+                "tag": {
+                    "name": "Tag",
+                    "description": "Name or number of the RSCP tag to request."
+                },
+                "type": {
+                    "name": "Data type",
+                    "description": "RSCP data type of the value, only necessary if it is not known for this tag."
+                },
+                "value": {
+                    "name": "Value",
+                    "description": "Value to send along with the tag. Containers need a list of entries with tag, type and value."
+                },
+                "allow_write": {
+                    "name": "Allow write access",
+                    "description": "Needs to be set for all telegrams which do more than reading data."
                 }
             }
         }

@@ -271,3 +271,21 @@ def test_ems_entities_disabled_and_translated():
         de["entity"]["sensor"]["ems-connected-power"]["name"]
         == "Vereinbarte Anschlusswirkleistung"
     )
+
+
+def test_translations_cover_all_powermeter_types():
+    """Each type of powermeter known to pye3dc has a name in all languages."""
+    from e3dc._rscpTags import PowermeterType
+
+    for path in (
+        Path("custom_components/e3dc_rscp/strings.json"),
+        TRANSLATIONS_DIR / "en.json",
+        TRANSLATIONS_DIR / "de.json",
+    ):
+        translations = json.loads(path.read_text(encoding="utf-8"))["entity"]["sensor"]
+        for powermeter_type in PowermeterType:
+            if powermeter_type is PowermeterType.PM_TYPE_ROOT:
+                continue
+            key = powermeter_type.name.removeprefix("PM_TYPE_").replace("_", "-")
+            assert key.lower() in translations, (path, key)
+            assert f"{key.lower()}-total" in translations, (path, key)

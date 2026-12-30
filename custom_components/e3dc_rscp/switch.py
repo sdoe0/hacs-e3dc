@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import E3DCCoordinator
+from .mypv_entity import SWITCH as MYPV_SWITCH, MyPvSwitch, async_add_mypv_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -192,6 +193,12 @@ async def async_setup_entry(
         )
 
     async_add_entities(entities)
+    async_add_mypv_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        lambda coordinator, serial: [MyPvSwitch(coordinator, serial, MYPV_SWITCH)],
+    )
 
 
 class E3DCSwitch(CoordinatorEntity, SwitchEntity):

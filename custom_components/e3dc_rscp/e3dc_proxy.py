@@ -5,13 +5,17 @@ from __future__ import annotations
 from collections.abc import Callable
 from functools import wraps
 import logging
-from typing import Any
+from typing import Any, cast
 from threading import Lock
 
 from e3dc import E3DC, SendError, NotAvailableError, RSCPKeyError, AuthenticationError
-from e3dc._rscpLib import rscpFindTag, rscpFindTagIndex
+from e3dc._rscpLib import rscpFindTag, rscpFindTagIndex, rscpFrame, rscpFrameDecode
 from e3dc._rscpTags import RscpTag, RscpType, PowermeterType, RscpError
-from e3dc._e3dc_rscp_local import DEFAULT_PORT as RSCP_PORT, CommunicationError
+from e3dc._e3dc_rscp_local import (
+    DEFAULT_PORT as RSCP_PORT,
+    CommunicationError,
+    E3DC_RSCP_local,
+)
 
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.config_entries import ConfigEntry
@@ -20,6 +24,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 
 from .const import CONF_RSCPKEY
+from .mypv import MyPvDevice, boost_request, parse_devices, write_request
+from .rscp_frame_compat import receive_frame
+from .rscp_item import RscpItem, RscpRequestError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -100,6 +107,40 @@ class ThreadSafeE3DC(E3DC):
         with self._lock:
             return super().sendRequest(*args, **kwargs)
 
+    def send_item(self, request: RscpItem, retries: int = 0) -> RscpItem:
+        """Thread-safe exchange of any telegram, unknown tags are accepted.
+
+        In contrast to sendRequest, an error reported by the E3DC neither closes the
+        connection nor is it mistaken for a failed login. Requests that are not
+        idempotent must not be repeated after a lost connection, so this is opt-in.
+        """
+        with self._lock:
+            while True:
+                if not self.rscp.isConnected():
+                    # Any query makes pye3dc connect and log in.
+                    super().sendRequest(
+                        (RscpTag.INFO_REQ_UTC_TIME, RscpType.NoneType, None),
+                        keepAlive=True,
+                    )
+                try:
+                    answer = self._exchange(request)
+                    break
+                except Exception as ex:  # noqa: BLE001 - always resync the connection
+                    self.rscp.disconnect()
+                    if retries <= 0:
+                        raise SendError(f"Telegram got lost: {ex!r}") from ex
+                    retries -= 1
+
+        if answer.error:
+            raise RscpRequestError(answer.tag, answer.error)
+        return answer
+
+    def _exchange(self, request: RscpItem) -> RscpItem:
+        """Send a telegram using the connection of pye3dc and wait for the answer."""
+        rscp = cast(E3DC_RSCP_local, self.rscp)
+        rscp.socket.sendall(rscp.encdec.encrypt(rscpFrame(request.encode())))
+        return RscpItem.decode(rscpFrameDecode(receive_frame(rscp))[0])
+
 
 def _is_already_in_use(ex: SendError) -> bool:
     """Check whether a SendError was caused by RSCP_ERR_ALREADY_IN_USE.
@@ -140,6 +181,12 @@ def e3dc_call(func) -> Callable[..., Any]:
             raise HomeAssistantError(
                 "Communication Failure: Failed to send data"
             ) from ex
+        except RscpRequestError as ex:
+            _LOGGER.debug("E3DC rejected a request: %s", ex, exc_info=True)
+            message = f"E3DC rejected the request, {ex}"
+            if ex.code in _UNSUPPORTED_RSCP_ERRORS:
+                raise E3DCFeatureUnsupportedError(message) from ex
+            raise HomeAssistantError(message) from ex
         except AuthenticationError as ex:
             _LOGGER.debug("Failed to authenticate with E3DC: %s", ex, exc_info=True)
             raise ConfigEntryAuthFailed("Failed to authenticate with E3DC") from ex
@@ -174,7 +221,7 @@ class E3DCProxy:
     ) -> None:
         """Initialize E3DC Proxy and connect."""
         # TODO: move to readonly properties
-        self.e3dc: E3DC = None
+        self.e3dc: ThreadSafeE3DC = None
         self.e3dc_config: dict[str, Any] = {}
         self._hass: HomeAssistant = _hass
         self._config: ConfigEntry = _config
@@ -1444,3 +1491,43 @@ class E3DCProxy:
         )
 
         return rscpFindTag(data, RscpTag.INFO_IP_ADDRESS)[2]
+
+    @e3dc_call
+    def send_telegram(self, request: RscpItem) -> dict[str, Any]:
+        """Send any RSCP request and return the complete answer."""
+        return self.e3dc.send_item(request).as_dict()
+
+    @e3dc_call
+    def get_mypv_devices(self, retries: int = 1) -> dict[str, MyPvDevice]:
+        """Load the my-PV devices controlled by the E3DC, indexed by serial number."""
+        request = RscpItem(RscpTag.MYPV_REQ_LIST_DEVICES.value)
+        return parse_devices(self.e3dc.send_item(request, retries))
+
+    @e3dc_call
+    def change_mypv_device(
+        self, serial: str, change: Callable[[MyPvDevice], MyPvDevice]
+    ) -> None:
+        """Change the settings of a my-PV device."""
+        devices = self.get_mypv_devices()
+        if serial not in devices:
+            raise HomeAssistantError("The E3DC does not report this my-PV device")
+        try:
+            devices[serial] = change(devices[serial])
+        except ValueError as ex:
+            raise HomeAssistantError(f"Cannot change my-PV device: {ex}") from ex
+
+        # Always send all devices, it is unknown what happens to omitted ones.
+        try:
+            answer = self.e3dc.send_item(write_request(devices.values()))
+        except RscpRequestError as ex:
+            _LOGGER.debug("Writing my-PV devices again without measurements: %s", ex)
+            answer = self.e3dc.send_item(
+                write_request(devices.values(), with_measurements=False)
+            )
+        _LOGGER.debug("Answer after writing my-PV devices: %s", answer.as_dict())
+
+    @e3dc_call
+    def boost_mypv_device(self, serial: str, seconds: int) -> None:
+        """Heat with full power for the given time, zero will stop the boost."""
+        answer = self.e3dc.send_item(boost_request(serial, seconds))
+        _LOGGER.debug("Answer to my-PV boost request: %s", answer.as_dict())
