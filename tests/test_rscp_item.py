@@ -10,6 +10,7 @@ from e3dc._rscpTags import RscpTag, RscpType
 
 from custom_components.e3dc_rscp.rscp_item import (
     RscpItem,
+    answer_tag,
     build_request,
     frame_size,
     is_base_namespace,
@@ -50,6 +51,23 @@ def test_same_result_as_pye3dc():
         if isinstance(value, float):
             value = pytest.approx(value, rel=1e-6)
         assert child["value"] == value
+
+
+def test_several_items_in_a_telegram():
+    """The answers to several requests are sent together."""
+    battery = RscpItem.decode(rscpEncode(BATTERY))
+    items = (battery, RscpItem(RscpTag.EMS_REQ_POWER_PV.value), battery)
+
+    assert RscpItem.decode_all(b"".join(item.encode() for item in items)) == items
+    assert RscpItem.decode_all(b"") == ()
+    with pytest.raises(ValueError, match="truncated"):
+        RscpItem.decode_all(battery.encode() + b"\1")
+
+
+def test_answer_tag():
+    """An answer has the same number as its request except for a single bit."""
+    assert answer_tag(RscpTag.EMS_REQ_POWER_PV.value) == RscpTag.EMS_POWER_PV.value
+    assert answer_tag(RscpTag.BAT_REQ_DATA.value) == RscpTag.BAT_DATA.value
 
 
 def test_unknown_tag_does_not_break_the_answer():

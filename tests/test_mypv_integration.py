@@ -15,7 +15,7 @@ from custom_components.e3dc_rscp.const import (
     SERVICE_MYPV_BOOST,
     SERVICE_MYPV_SET_WINDOW,
 )
-from custom_components.e3dc_rscp.diagnostics import _redact_mypv
+from custom_components.e3dc_rscp.diagnostics import _redact_item
 from custom_components.e3dc_rscp.e3dc_proxy import (
     E3DCFeatureUnsupportedError,
     E3DCProxy,
@@ -410,7 +410,7 @@ async def test_actions_reject_unsuitable_input(hass, mypv, device_ids):
 
 def test_diagnostics_do_not_contain_serial_number_and_ip():
     """Private data is redacted at any level, all other values are kept."""
-    redacted = _redact_mypv(ANSWER.as_dict())
+    redacted = _redact_item(ANSWER.as_dict())
 
     text = str(redacted)
     assert SERIAL not in text

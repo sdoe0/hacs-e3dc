@@ -163,6 +163,12 @@
                 "sat": "Saturday",
                 "sun": "Sunday"
             }
+        },
+        "idle_period_type": {
+            "options": {
+                "charge": "No charging",
+                "discharge": "No discharging"
+            }
         }
     },
     "entity": {
@@ -1009,6 +1015,66 @@
             },
             "mypv-enabled": {
                 "name": "Control by E3DC"
+            },
+            "battery-discharge-lock": {
+                "name": "Discharge lock"
+            },
+            "battery-charge-lock": {
+                "name": "Charge lock"
+            },
+            "manual-charge": {
+                "name": "Manual charge"
+            },
+            "pset-limit-enabled": {
+                "name": "Manual power limits"
+            },
+            "idle-periods-enabled": {
+                "name": "Apply idle periods"
+            },
+            "idle-period": {
+                "name": "Idle period {number}"
+            },
+            "price-charging-enabled": {
+                "name": "Price-based charging"
+            },
+            "price-charging-month": {
+                "name": "Price-based charging in month {month}"
+            },
+            "emergency-single-phase": {
+                "name": "Emergency power on failure of a single phase"
+            },
+            "emergency-wallbox-allowed": {
+                "name": "Wallbox charging on emergency power"
+            },
+            "error-buzzer": {
+                "name": "Error buzzer"
+            },
+            "actuator": {
+                "name": "{actuator}"
+            },
+            "wallbox-abort-charging": {
+                "name": "Pause charging"
+            },
+            "wallbox-charge-full": {
+                "name": "Boost mode"
+            },
+            "wallbox-auto-phase-switch": {
+                "name": "Automatic phase switching"
+            },
+            "wallbox-auth-required": {
+                "name": "RFID authentication"
+            },
+            "wallbox-rfid-reader": {
+                "name": "RFID card reader"
+            },
+            "wallbox-bidi-mode": {
+                "name": "Bidirectional charging"
+            },
+            "wallbox-fallback-charging": {
+                "name": "Charging without connection to the E3DC"
+            },
+            "wallbox-station-enabled": {
+                "name": "Wallbox enabled"
             }
         },
         "button": {
@@ -1023,6 +1089,18 @@
             },
             "mypv-boost-stop": {
                 "name": "Stop boost"
+            },
+            "confirm-errors": {
+                "name": "Acknowledge errors"
+            },
+            "restart-application": {
+                "name": "Restart software"
+            },
+            "reboot": {
+                "name": "Reboot"
+            },
+            "check-for-updates": {
+                "name": "Search and install updates"
             }
         },
         "number": {
@@ -1034,6 +1112,54 @@
             },
             "emergency-power-reserve": {
                 "name": "Emergency power reserve"
+            },
+            "pset-limit-charge": {
+                "name": "Maximum charge"
+            },
+            "pset-limit-discharge": {
+                "name": "Maximum discharge"
+            },
+            "pset-limit-discharge-minimum": {
+                "name": "Minimum required discharge"
+            },
+            "manual-charge-target": {
+                "name": "Energy for manual charge"
+            },
+            "power-target": {
+                "name": "Power for operation mode"
+            },
+            "price-charging-limit": {
+                "name": "Price limit for price-based charging"
+            },
+            "price-charging-soc": {
+                "name": "Price-based charging up to"
+            },
+            "emergency-delay": {
+                "name": "Emergency power delay"
+            },
+            "emergency-wallbox-min-power": {
+                "name": "Initial wallbox power per phase on emergency power"
+            },
+            "emergency-wallbox-max-power": {
+                "name": "Maximum wallbox power per phase on emergency power"
+            },
+            "emergency-wallbox-energy": {
+                "name": "Battery capacity reserved for the house on emergency power"
+            },
+            "battery-before-car-soc": {
+                "name": "Battery before wallbox up to"
+            },
+            "wallbox-min-charge-current": {
+                "name": "Minimum charge current"
+            },
+            "wallbox-charge-stop-hysteresis": {
+                "name": "Holding time of the minimum current"
+            },
+            "wallbox-fallback-current": {
+                "name": "Maximum charge current without connection"
+            },
+            "wallbox-car-soc": {
+                "name": "State of charge of the car"
             }
         },
         "select": {
@@ -1044,6 +1170,58 @@
                     "curtailed": "Power that would be curtailed",
                     "no_surplus": "No surplus"
                 }
+            },
+            "power-mode": {
+                "name": "Operation mode",
+                "state": {
+                    "normal": "Normal",
+                    "idle": "Idle",
+                    "discharge": "Discharge",
+                    "charge": "Charge",
+                    "charge_grid": "Charge from grid"
+                }
+            },
+            "idle-period-type": {
+                "name": "Idle period {number} type",
+                "state": {
+                    "charge": "No charging",
+                    "discharge": "No discharging"
+                }
+            },
+            "wallbox-charge-strategy": {
+                "name": "Charge strategy",
+                "state": {
+                    "immediate": "Immediate",
+                    "delayed": "Delayed",
+                    "disabled": "Disabled"
+                }
+            },
+            "wallbox-number-phases": {
+                "name": "Phases"
+            },
+            "wallbox-key-lock-mode": {
+                "name": "Key switch",
+                "state": {
+                    "locked": "Lock mode",
+                    "sun": "Sun mode",
+                    "deactivated": "Deactivated"
+                }
+            },
+            "wallbox-bidi-strategy": {
+                "name": "Strategy for bidirectional charging",
+                "state": {
+                    "car": "Car decides",
+                    "cost": "Cost optimized",
+                    "solar": "PV optimized"
+                }
+            }
+        },
+        "time": {
+            "idle-period-start": {
+                "name": "Idle period {number} from"
+            },
+            "idle-period-stop": {
+                "name": "Idle period {number} until"
             }
         }
     },
@@ -1167,6 +1345,58 @@
                 "temperature": {
                     "name": "Temperature (°C)",
                     "description": "Minimum water temperature during the time window, from 35 to 65 °C."
+                }
+            }
+        },
+        "set_idle_period": {
+            "name": "Create or change idle period",
+            "description": "Locks charging or discharging the battery at certain times. If there already is an idle period with this name, it is changed and settings which are not specified stay the same. Idle periods only have an effect while \"Apply idle periods\" is turned on. Periods of the same type should not overlap, otherwise the E3DC only uses the first one.",
+            "fields": {
+                "device_id": {
+                    "name": "E3DC Device ID",
+                    "description": "E3DC Device ID, take it either from the YAML-Mode on the website of out of the URL of the device configuration page."
+                },
+                "name": {
+                    "name": "Name",
+                    "description": "Name of the idle period, the portal calls it description."
+                },
+                "type": {
+                    "name": "Type",
+                    "description": "What is locked during the idle period. Required for a new one."
+                },
+                "active": {
+                    "name": "Active",
+                    "description": "Turns the idle period on or off. A new one is turned on by default."
+                },
+                "weekdays": {
+                    "name": "Weekdays",
+                    "description": "Days on which the idle period begins. A new one applies to all days by default."
+                },
+                "start": {
+                    "name": "Start",
+                    "description": "Begin of the idle period. Required for a new one."
+                },
+                "stop": {
+                    "name": "Stop",
+                    "description": "End of the idle period, on the next day if it is earlier than the begin. Required for a new one."
+                }
+            }
+        },
+        "delete_idle_period": {
+            "name": "Delete idle period",
+            "description": "Deletes an idle period permanently. Specify either its name or its number.",
+            "fields": {
+                "device_id": {
+                    "name": "E3DC Device ID",
+                    "description": "E3DC Device ID, take it either from the YAML-Mode on the website of out of the URL of the device configuration page."
+                },
+                "name": {
+                    "name": "Name",
+                    "description": "Name of the idle period."
+                },
+                "number": {
+                    "name": "Number",
+                    "description": "Number of the idle period as in the names of its entities. The numbers of all following ones change."
                 }
             }
         },

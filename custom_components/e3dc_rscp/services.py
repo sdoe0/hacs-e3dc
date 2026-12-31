@@ -27,10 +27,13 @@ from .const import (
     SERVICE_SET_POWER_MODE,
     SERVICE_MYPV_BOOST,
     SERVICE_MYPV_SET_WINDOW,
+    SERVICE_SET_IDLE_PERIOD,
+    SERVICE_DELETE_IDLE_PERIOD,
     SERVICE_SEND_TELEGRAM,
     SetPowerMode,
 )
 from .coordinator import E3DCCoordinator
+from .idle_periods import LOCKS, with_named_period, without_period
 from .rscp_item import build_request, is_base_namespace, is_plain_query
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +52,8 @@ ATTR_WEEKDAYS = "weekdays"
 ATTR_START = "start"
 ATTR_STOP = "stop"
 ATTR_TEMPERATURE = "temperature"
+ATTR_NAME = "name"
+ATTR_NUMBER = "number"
 ATTR_TAG = "tag"
 ATTR_TYPE = "type"
 ATTR_VALUE = "value"
@@ -112,6 +117,26 @@ SCHEMA_MYPV_SET_WINDOW = vol.Schema(
         vol.Optional(ATTR_TEMPERATURE): vol.All(
             vol.Coerce(float), vol.Range(min=35, max=65)
         ),
+    }
+)
+
+SCHEMA_SET_IDLE_PERIOD = vol.Schema(
+    {
+        vol.Required(ATTR_DEVICEID): str,
+        vol.Required(ATTR_NAME): vol.All(str, vol.Length(min=1)),
+        vol.Optional(ATTR_TYPE): vol.In(LOCKS),
+        vol.Optional(ATTR_ACTIVE): cv.boolean,
+        vol.Optional(ATTR_WEEKDAYS): cv.weekdays,
+        vol.Optional(ATTR_START): cv.time,
+        vol.Optional(ATTR_STOP): cv.time,
+    }
+)
+
+SCHEMA_DELETE_IDLE_PERIOD = vol.Schema(
+    {
+        vol.Required(ATTR_DEVICEID): str,
+        vol.Exclusive(ATTR_NAME, "period"): vol.All(str, vol.Length(min=1)),
+        vol.Exclusive(ATTR_NUMBER, "period"): vol.All(int, vol.Range(min=1)),
     }
 )
 
@@ -199,6 +224,26 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         service=SERVICE_MYPV_SET_WINDOW,
         service_func=async_call_mypv_set_window,
         schema=SCHEMA_MYPV_SET_WINDOW,
+    )
+
+    async def async_call_set_idle_period(call: ServiceCall) -> None:
+        await _async_set_idle_period(hass, call)
+
+    hass.services.async_register(
+        domain=DOMAIN,
+        service=SERVICE_SET_IDLE_PERIOD,
+        service_func=async_call_set_idle_period,
+        schema=SCHEMA_SET_IDLE_PERIOD,
+    )
+
+    async def async_call_delete_idle_period(call: ServiceCall) -> None:
+        await _async_delete_idle_period(hass, call)
+
+    hass.services.async_register(
+        domain=DOMAIN,
+        service=SERVICE_DELETE_IDLE_PERIOD,
+        service_func=async_call_delete_idle_period,
+        schema=SCHEMA_DELETE_IDLE_PERIOD,
     )
 
     async def async_call_send_telegram(call: ServiceCall) -> ServiceResponse:
@@ -398,6 +443,33 @@ async def _async_mypv_set_window(hass: HomeAssistant, call: ServiceCall) -> None
     window: int = call.data[ATTR_WINDOW]
     await coordinator.async_change_mypv_device(
         serial, lambda device: device.with_window(window, settings)
+    )
+
+
+async def _async_set_idle_period(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Extract service information and relay to coordinator."""
+    coordinator: E3DCCoordinator = _resolve_device_id(hass, call.data[ATTR_DEVICEID])
+    settings: dict[str, Any] = {
+        name: call.data[name]
+        for name in (ATTR_TYPE, ATTR_ACTIVE, ATTR_WEEKDAYS, ATTR_START, ATTR_STOP)
+        if name in call.data
+    }
+    await coordinator.async_change_idle_periods(
+        lambda current: with_named_period(current, call.data[ATTR_NAME], settings)
+    )
+
+
+async def _async_delete_idle_period(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Extract service information and relay to coordinator."""
+    coordinator: E3DCCoordinator = _resolve_device_id(hass, call.data[ATTR_DEVICEID])
+    name: str = call.data.get(ATTR_NAME, "")
+    number: int | None = call.data.get(ATTR_NUMBER)
+    if not name and number is None:
+        raise ServiceValidationError(
+            f"{SERVICE_DELETE_IDLE_PERIOD}: Need to set {ATTR_NAME} or {ATTR_NUMBER}"
+        )
+    await coordinator.async_change_idle_periods(
+        lambda current: without_period(current.periods, number, name)
     )
 
 

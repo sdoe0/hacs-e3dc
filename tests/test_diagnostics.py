@@ -116,3 +116,19 @@ def test_dump_skips_cell_voltages_without_battery_devices():
 
     assert dumper.result["get_battery_cell_voltage_range"] == {}
     dumper.proxy.get_battery_cell_voltage_range.assert_not_called()
+
+
+def test_names_of_idle_periods_are_redacted():
+    """The names are chosen by the user and do not matter."""
+    period = {
+        "tag": "EMS_IDLE_PERIOD_2",
+        "type": "Container",
+        "value": [
+            {"tag": "EMS_PERIOD_NAME", "type": "CString", "value": "Urlaub"},
+            {"tag": "EMS_PERIOD_START", "type": "Uint32", "value": 79200},
+        ],
+    }
+
+    redacted = diagnostics._redact_item(period)
+
+    assert [item["value"] for item in redacted["value"]] == ["<redacted>", 79200]

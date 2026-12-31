@@ -13,13 +13,22 @@ from homeassistant.components.switch import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import E3DCCoordinator
+from .idle_period_entity import IdlePeriodSwitch, async_add_idle_period_entities
 from .mypv_entity import SWITCH as MYPV_SWITCH, MyPvSwitch, async_add_mypv_entities
+from .power_limits import CHARGE, DISCHARGE
+from .setting_entity import (
+    SWITCHES as SETTING_SWITCHES,
+    WALLBOX_SWITCHES,
+    SettingSwitch,
+    async_add_setting_entities,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,7 +50,61 @@ class E3DCSwitchEntityDescription(SwitchEntityDescription):
 
 
 SWITCHES: Final[tuple[E3DCSwitchEntityDescription, ...]] = (
+    # BATTERY SWITCHES
+    E3DCSwitchEntityDescription(
+        key="battery-discharge-lock",
+        translation_key="battery-discharge-lock",
+        on_icon="mdi:battery-lock",
+        off_icon="mdi:battery-lock-open",
+        device_class=SwitchDeviceClass.SWITCH,
+        async_turn_on_action=lambda coordinator: coordinator.async_set_battery_lock(
+            DISCHARGE, True
+        ),
+        async_turn_off_action=lambda coordinator: coordinator.async_set_battery_lock(
+            DISCHARGE, False
+        ),
+    ),
+    E3DCSwitchEntityDescription(
+        key="battery-charge-lock",
+        translation_key="battery-charge-lock",
+        on_icon="mdi:battery-lock",
+        off_icon="mdi:battery-lock-open",
+        device_class=SwitchDeviceClass.SWITCH,
+        async_turn_on_action=lambda coordinator: coordinator.async_set_battery_lock(
+            CHARGE, True
+        ),
+        async_turn_off_action=lambda coordinator: coordinator.async_set_battery_lock(
+            CHARGE, False
+        ),
+    ),
+    E3DCSwitchEntityDescription(
+        key="manual-charge-active",
+        translation_key="manual-charge",
+        on_icon="mdi:battery-charging",
+        off_icon="mdi:battery-off-outline",
+        device_class=SwitchDeviceClass.SWITCH,
+        async_turn_on_action=lambda coordinator: coordinator.async_switch_manual_charge(
+            True
+        ),
+        async_turn_off_action=lambda coordinator: (
+            coordinator.async_switch_manual_charge(False)
+        ),
+    ),
     # CONFIG AND DIAGNOSTIC SWITCHES
+    E3DCSwitchEntityDescription(
+        key="pset-limit-enabled",
+        translation_key="pset-limit-enabled",
+        on_icon="mdi:car-speed-limiter",
+        off_icon="mdi:car-speed-limiter",
+        device_class=SwitchDeviceClass.SWITCH,
+        entity_category=EntityCategory.CONFIG,
+        async_turn_on_action=lambda coordinator: coordinator.async_change_power_limits(
+            used=True
+        ),
+        async_turn_off_action=lambda coordinator: coordinator.async_change_power_limits(
+            used=False
+        ),
+    ),
     E3DCSwitchEntityDescription(
         key="pset-powersaving-enabled",
         translation_key="pset-powersaving-enabled",
@@ -199,6 +262,41 @@ async def async_setup_entry(
         async_add_entities,
         lambda coordinator, serial: [MyPvSwitch(coordinator, serial, MYPV_SWITCH)],
     )
+    async_add_idle_period_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        lambda coordinator, number: [IdlePeriodSwitch(coordinator, number)],
+    )
+    async_add_setting_entities(
+        entry,
+        coordinator,
+        async_add_entities,
+        SettingSwitch,
+        SETTING_SWITCHES,
+        WALLBOX_SWITCHES,
+    )
+    _async_add_actuators(entry, coordinator, async_add_entities)
+
+
+@callback
+def _async_add_actuators(
+    entry: ConfigEntry,
+    coordinator: E3DCCoordinator,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Add a switch for each smart home actuator, even if it is paired later on."""
+    known: set[int] = set()
+
+    @callback
+    def add_new_actuators() -> None:
+        new = coordinator.actuators.keys() - known
+        if new:
+            known.update(new)
+            async_add_entities(E3DCActuator(coordinator, index) for index in new)
+
+    add_new_actuators()
+    entry.async_on_unload(coordinator.async_add_listener(add_new_actuators))
 
 
 class E3DCSwitch(CoordinatorEntity, SwitchEntity):
@@ -258,18 +356,71 @@ class E3DCSwitch(CoordinatorEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn off the switch asynchronnously."""
         if self.entity_description.async_turn_on_action is not None:
-            self._attr_is_on = True
-            self.async_write_ha_state()
-            await self.entity_description.async_turn_on_action(self.coordinator)
+            await self._async_switch(True, self.entity_description.async_turn_on_action)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn on the switch asynchronnously."""
         if self.entity_description.async_turn_off_action is not None:
-            self._attr_is_on = False
-            self.async_write_ha_state()
-            await self.entity_description.async_turn_off_action(self.coordinator)
+            await self._async_switch(
+                False, self.entity_description.async_turn_off_action
+            )
+
+    async def _async_switch(
+        self, on: bool, action: Callable[[E3DCCoordinator], Coroutine[Any, Any, bool]]
+    ) -> None:
+        """Show the new state right away, but go back to the real one on errors."""
+        self._attr_is_on = on
+        self.async_write_ha_state()
+        try:
+            await action(self.coordinator)
+        except HomeAssistantError:
+            self._handle_coordinator_update()
+            raise
 
     @property
     def device_info(self) -> DeviceInfo:
         """Return the device information."""
         return self._deviceInfo
+
+
+class E3DCActuator(CoordinatorEntity, SwitchEntity):
+    """Smart home actuator that is paired with the E3DC."""
+
+    coordinator: E3DCCoordinator
+    _attr_has_entity_name = True
+    _attr_translation_key = "actuator"
+
+    def __init__(self, coordinator: E3DCCoordinator, index: int) -> None:
+        """Initialize the actuator."""
+        super().__init__(coordinator)
+        self._index = index
+        self._attr_translation_placeholders = {
+            "actuator": coordinator.actuators[index].name
+        }
+        self._attr_unique_id = f"{coordinator.uid}_actuator-{index}"
+        self._attr_device_info = coordinator.device_info()
+
+    @property
+    def available(self) -> bool:
+        """Return whether the E3DC currently reports the actuator."""
+        return super().available and self._index in self.coordinator.actuators
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the actuator is on."""
+        actuator = self.coordinator.actuators.get(self._index)
+        return actuator.is_on if actuator else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return whether the E3DC switches the actuator on its own."""
+        actuator = self.coordinator.actuators.get(self._index)
+        return {"automatic": actuator.automatic} if actuator else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the actuator on."""
+        await self.coordinator.async_switch_actuator(self._index, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the actuator off."""
+        await self.coordinator.async_switch_actuator(self._index, False)

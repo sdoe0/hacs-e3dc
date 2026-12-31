@@ -40,12 +40,12 @@ async def async_get_config_entry_diagnostics(
     return dumper.get_dump()
 
 
-def _redact_mypv(item: dict[str, Any]) -> dict[str, Any]:
-    """Redact serial numbers and IP addresses of my-PV devices."""
-    if item["tag"] in ("MYPV_DEVICE_SERIAL", "MYPV_DEVICE_IP"):
+def _redact_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Redact names, serial numbers and IP addresses in the answers of the E3DC."""
+    if item["tag"] in ("EMS_PERIOD_NAME", "MYPV_DEVICE_SERIAL", "MYPV_DEVICE_IP"):
         return {**item, "value": "<redacted>"}
     if isinstance(item["value"], list):
-        return {**item, "value": [_redact_mypv(child) for child in item["value"]]}
+        return {**item, "value": [_redact_item(child) for child in item["value"]]}
     return item
 
 
@@ -108,7 +108,7 @@ class _DiagnosticsDumper:
                 )
             ),
             "MYPV_REQ_LIST_DEVICES": self._query_data_for_dump(
-                lambda: _redact_mypv(
+                lambda: _redact_item(
                     self.proxy.send_telegram(
                         RscpItem(RscpTag.MYPV_REQ_LIST_DEVICES.value)
                     )
@@ -140,6 +140,15 @@ class _DiagnosticsDumper:
                 self.proxy.get_remote_control_ip
             ),
             "capabilities": self.coordinator.capabilities,
+            # The keys contain MAC addresses, the first entry belongs to the E3DC itself.
+            "settings": list(self.coordinator.settings.values()),
+            "system_specs": self.coordinator.system_specs,
+            "idle_periods": self._query_data_for_dump(
+                lambda: [
+                    _redact_item(item.as_dict())
+                    for item in self.proxy.get_idle_periods()
+                ]
+            ),
             "SE_REQ_EP_RESERVE": self._query_data_for_dump(
                 lambda: self.e3dc.sendRequest(
                     (RscpTag.SE_REQ_EP_RESERVE, RscpType.NoneType, None),

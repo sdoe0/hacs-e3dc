@@ -85,7 +85,11 @@ def _connection(*results) -> ThreadSafeE3DC:
     e3dc = object.__new__(ThreadSafeE3DC)
     e3dc._lock = Lock()
     e3dc.rscp = MagicMock()
-    e3dc._exchange = MagicMock(side_effect=results)
+    e3dc._exchange = MagicMock(
+        side_effect=[
+            (result,) if isinstance(result, RscpItem) else result for result in results
+        ]
+    )
     return e3dc
 
 
@@ -98,6 +102,33 @@ def test_connection_is_reused():
     e3dc.rscp.connect.assert_not_called()
     e3dc.rscp.sendRequest.assert_not_called()
     e3dc.rscp.disconnect.assert_not_called()
+
+
+def test_several_requests_are_sent_at_once():
+    """An error only concerns the request which it belongs to."""
+    error = RscpItem(ANSWER.tag, RscpType.Error.value, bytes([1, 0, 0, 0]))
+    e3dc = _connection((ANSWER, error))
+
+    assert e3dc.send_items([REQUEST, REQUEST]) == (ANSWER, error)
+
+    e3dc._exchange.assert_called_once_with(REQUEST.encode() * 2)
+
+
+def test_exchange_with_the_e3dc():
+    """All parts of an answer are decrypted and decoded, there has to be at least one."""
+    encryption = RSCPEncryptDecrypt(b"key")
+    e3dc = object.__new__(ThreadSafeE3DC)
+    e3dc.rscp = SimpleNamespace(encdec=RSCPEncryptDecrypt(b"key"))
+
+    for content, expected in ((ANSWER.encode() * 2, (ANSWER, ANSWER)), (b"", None)):
+        e3dc.rscp.socket = _Socket(encryption.encrypt(rscpFrame(content)), 4096)
+        e3dc.rscp.socket.sendall = MagicMock()
+        if expected:
+            assert e3dc._exchange(REQUEST.encode()) == expected
+        else:
+            with pytest.raises(ValueError, match="empty"):
+                e3dc._exchange(REQUEST.encode())
+        e3dc.rscp.socket.sendall.assert_called_once()
 
 
 def test_connection_is_established_if_necessary():

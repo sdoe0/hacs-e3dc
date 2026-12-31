@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import wraps
 import logging
 from typing import Any, cast
@@ -23,10 +23,14 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_PO
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 
+from . import actuators, idle_periods, power_limits, settings
+from .actuators import Actuator
 from .const import CONF_RSCPKEY
 from .mypv import MyPvDevice, boost_request, parse_devices, write_request
+from .power_limits import PowerLimits
 from .rscp_frame_compat import receive_frame
-from .rscp_item import RscpItem, RscpRequestError
+from .rscp_item import RscpItem, RscpRequestError, parse_tag
+from .settings import Setting
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -108,12 +112,23 @@ class ThreadSafeE3DC(E3DC):
             return super().sendRequest(*args, **kwargs)
 
     def send_item(self, request: RscpItem, retries: int = 0) -> RscpItem:
+        """Send a single request and return its answer, raise its error if it has one."""
+        answer = self.send_items([request], retries)[0]
+        if answer.error:
+            raise RscpRequestError(answer.tag, answer.error)
+        return answer
+
+    def send_items(
+        self, requests: Iterable[RscpItem], retries: int = 0
+    ) -> tuple[RscpItem, ...]:
         """Thread-safe exchange of any telegram, unknown tags are accepted.
 
-        In contrast to sendRequest, an error reported by the E3DC neither closes the
-        connection nor is it mistaken for a failed login. Requests that are not
+        A telegram may contain several requests, each of them can be answered with an
+        error. In contrast to sendRequest, an error reported by the E3DC neither closes
+        the connection nor is it mistaken for a failed login. Requests that are not
         idempotent must not be repeated after a lost connection, so this is opt-in.
         """
+        data = b"".join(request.encode() for request in requests)
         with self._lock:
             while True:
                 if not self.rscp.isConnected():
@@ -123,23 +138,21 @@ class ThreadSafeE3DC(E3DC):
                         keepAlive=True,
                     )
                 try:
-                    answer = self._exchange(request)
-                    break
+                    return self._exchange(data)
                 except Exception as ex:  # noqa: BLE001 - always resync the connection
                     self.rscp.disconnect()
                     if retries <= 0:
                         raise SendError(f"Telegram got lost: {ex!r}") from ex
                     retries -= 1
 
-        if answer.error:
-            raise RscpRequestError(answer.tag, answer.error)
-        return answer
-
-    def _exchange(self, request: RscpItem) -> RscpItem:
+    def _exchange(self, data: bytes) -> tuple[RscpItem, ...]:
         """Send a telegram using the connection of pye3dc and wait for the answer."""
         rscp = cast(E3DC_RSCP_local, self.rscp)
-        rscp.socket.sendall(rscp.encdec.encrypt(rscpFrame(request.encode())))
-        return RscpItem.decode(rscpFrameDecode(receive_frame(rscp))[0])
+        rscp.socket.sendall(rscp.encdec.encrypt(rscpFrame(data)))
+        answers = RscpItem.decode_all(rscpFrameDecode(receive_frame(rscp))[0])
+        if not answers:
+            raise ValueError("empty answer")
+        return answers
 
 
 def _is_already_in_use(ex: SendError) -> bool:
@@ -1531,3 +1544,104 @@ class E3DCProxy:
         """Heat with full power for the given time, zero will stop the boost."""
         answer = self.e3dc.send_item(boost_request(serial, seconds))
         _LOGGER.debug("Answer to my-PV boost request: %s", answer.as_dict())
+
+    @e3dc_call
+    def get_settings(
+        self, wanted: Iterable[Setting], wallbox_index: int | None = None
+    ) -> tuple[dict[str, Any], set[str]]:
+        """Load settings, return their values and the keys of unsupported ones."""
+        wanted = tuple(wanted)
+        return settings.read_answers(
+            wanted, self._read_settings(settings.read_requests(wanted), wallbox_index)
+        )
+
+    def _read_settings(
+        self, requests: list[RscpItem], wallbox_index: int | None
+    ) -> tuple[RscpItem, ...]:
+        """Send requests to the E3DC or one of its wallboxes and return the answers."""
+        if wallbox_index is None:
+            return self.e3dc.send_items(requests, retries=1)
+        request = settings.for_wallbox(wallbox_index, requests)
+        return self.e3dc.send_item(request, retries=1).children
+
+    @e3dc_call
+    def change_setting(
+        self, setting: Setting, value: Any, wallbox_index: int | None = None
+    ) -> None:
+        """Change a setting, the answer does not tell whether this was successful."""
+        current: tuple[RscpItem, ...] = ()
+        if setting.bit is not None:
+            requests = settings.read_requests([setting])
+            current = self._read_settings(requests, wallbox_index)
+        try:
+            request = settings.write_request(setting, value, current)
+        except ValueError as ex:
+            raise HomeAssistantError(f"Cannot change {setting.key}: {ex}") from ex
+
+        if wallbox_index is not None:
+            request = settings.for_wallbox(wallbox_index, [request])
+        answer = self.e3dc.send_item(request)
+        for child in answer.children:
+            if child.error:
+                raise RscpRequestError(child.tag, child.error)
+        _LOGGER.debug("Answer after changing %s: %s", setting.key, answer.as_dict())
+
+    @e3dc_call
+    def get_idle_periods(self) -> tuple[RscpItem, ...]:
+        """Load everything that is necessary to evaluate the idle periods."""
+        return self.e3dc.send_items(idle_periods.READ_REQUESTS, retries=1)
+
+    @e3dc_call
+    def set_idle_periods(self, request: RscpItem) -> None:
+        """Replace the idle periods, the meaning of the answer is not documented."""
+        answer = self.e3dc.send_item(request)
+        _LOGGER.debug("Answer after writing idle periods: %s", answer.as_dict())
+
+    @e3dc_call
+    def change_power_limits(self, current: PowerLimits, target: PowerLimits) -> None:
+        """Change the limits for charging and discharging the battery."""
+        answer = self.e3dc.send_item(power_limits.write_request(current, target))
+        if power_limits.is_rejected(answer) and not target.used:
+            # Limits without any effect must not prevent that they are turned off.
+            answer = self.e3dc.send_item(power_limits.write_request(target, target))
+        _LOGGER.debug("Answer after changing power limits: %s", answer.as_dict())
+        if power_limits.is_rejected(answer):
+            raise HomeAssistantError(
+                "The E3DC rejected the power limits, either they are out of range or it "
+                "does not accept changes at the moment"
+            )
+
+    @e3dc_call
+    def get_system_specs(self) -> dict[str, int]:
+        """Load the limits of the E3DC, e.g. the maximum power of the battery."""
+        answer = self.e3dc.send_item(
+            RscpItem(RscpTag.EMS_REQ_GET_SYS_SPECS.value), retries=1
+        )
+        specs: dict[str, int] = {}
+        for item in answer.children:
+            name = item.find(RscpTag.EMS_SYS_SPEC_NAME.value)
+            value = item.find(RscpTag.EMS_SYS_SPEC_VALUE_INT.value)
+            if name is not None and value is not None and isinstance(value.value, int):
+                specs[name.value] = value.value
+        return specs
+
+    @e3dc_call
+    def get_actuators(self) -> dict[int, Actuator]:
+        """Load the smart home actuators which are paired with the E3DC."""
+        return actuators.parse_actuators(
+            self.e3dc.send_items(actuators.READ_REQUESTS, retries=1)
+        )
+
+    @e3dc_call
+    def switch_actuator(self, index: int, on: bool) -> None:
+        """Turn a smart home actuator on or off."""
+        if self.e3dc.send_item(actuators.switch_request(index, on)).value is False:
+            raise HomeAssistantError("The E3DC could not switch the actuator")
+
+    @e3dc_call
+    def send_command(self, tag: str) -> None:
+        """Send a request without a value that triggers an action."""
+        answer = self.e3dc.send_item(RscpItem(parse_tag(tag)))
+        _LOGGER.debug("Answer to %s: %s", tag, answer.as_dict())
+        if answer.value is False:
+            raise HomeAssistantError(f"The E3DC refused {tag}")

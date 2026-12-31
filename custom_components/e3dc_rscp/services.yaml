@@ -185,6 +185,82 @@ mypv_set_window:
           unit_of_measurement: "°C"
           mode: box
 
+set_idle_period:
+  fields:
+    device_id:
+      required: true
+      example: "64d3b74a1bcf319288844ff9e93e4010"
+      selector:
+        device:
+          filter:
+            integration: e3dc_rscp
+    name:
+      required: true
+      example: "Tibber"
+      selector:
+        text:
+    type:
+      required: false
+      example: "discharge"
+      selector:
+        select:
+          translation_key: idle_period_type
+          options:
+            - discharge
+            - charge
+    active:
+      required: false
+      example: "true"
+      selector:
+        boolean:
+    weekdays:
+      required: false
+      example: '["mon", "tue", "wed", "thu", "fri"]'
+      selector:
+        select:
+          multiple: true
+          translation_key: weekdays
+          options:
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+            - sun
+    start:
+      required: false
+      example: "22:00:00"
+      selector:
+        time:
+    stop:
+      required: false
+      example: "06:00:00"
+      selector:
+        time:
+
+delete_idle_period:
+  fields:
+    device_id:
+      required: true
+      example: "64d3b74a1bcf319288844ff9e93e4010"
+      selector:
+        device:
+          filter:
+            integration: e3dc_rscp
+    name:
+      required: false
+      example: "Tibber"
+      selector:
+        text:
+    number:
+      required: false
+      example: "1"
+      selector:
+        number:
+          min: 1
+          mode: box
+
 send_telegram:
   fields:
     device_id:

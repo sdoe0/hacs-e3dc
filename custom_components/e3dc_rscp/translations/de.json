@@ -163,6 +163,12 @@
                 "sat": "Samstag",
                 "sun": "Sonntag"
             }
+        },
+        "idle_period_type": {
+            "options": {
+                "charge": "Ladesperrzeit",
+                "discharge": "Entladesperrzeit"
+            }
         }
     },
     "entity": {
@@ -1019,6 +1025,66 @@
             },
             "mypv-enabled": {
                 "name": "Aktiviert"
+            },
+            "battery-discharge-lock": {
+                "name": "Entladesperre"
+            },
+            "battery-charge-lock": {
+                "name": "Ladesperre"
+            },
+            "manual-charge": {
+                "name": "Manuelle Speicherladung"
+            },
+            "pset-limit-enabled": {
+                "name": "Betriebsbereich manuell"
+            },
+            "idle-periods-enabled": {
+                "name": "Sperrzeiten anwenden"
+            },
+            "idle-period": {
+                "name": "Sperrzeit {number}"
+            },
+            "price-charging-enabled": {
+                "name": "Preisbasiertes Laden"
+            },
+            "price-charging-month": {
+                "name": "Preisbasiertes Laden im Monat {month}"
+            },
+            "emergency-single-phase": {
+                "name": "Notstrom bereits bei Ausfall einer Phase"
+            },
+            "emergency-wallbox-allowed": {
+                "name": "Laden mit der Wallbox bei Notstrom"
+            },
+            "error-buzzer": {
+                "name": "Fehlersummer"
+            },
+            "actuator": {
+                "name": "{actuator}"
+            },
+            "wallbox-abort-charging": {
+                "name": "Laden unterbrechen"
+            },
+            "wallbox-charge-full": {
+                "name": "Boost-Modus"
+            },
+            "wallbox-auto-phase-switch": {
+                "name": "Automatische Phasenumschaltung"
+            },
+            "wallbox-auth-required": {
+                "name": "RFID-Ladeauthentifizierung"
+            },
+            "wallbox-rfid-reader": {
+                "name": "RFID-Kartenleser"
+            },
+            "wallbox-bidi-mode": {
+                "name": "Bidirektionales Laden"
+            },
+            "wallbox-fallback-charging": {
+                "name": "Laden ohne Verbindung zum Hauskraftwerk"
+            },
+            "wallbox-station-enabled": {
+                "name": "Wallbox freigegeben"
             }
         },
         "button": {
@@ -1033,6 +1099,18 @@
             },
             "mypv-boost-stop": {
                 "name": "Boost beenden"
+            },
+            "confirm-errors": {
+                "name": "Fehler bestätigen"
+            },
+            "restart-application": {
+                "name": "Software neu starten"
+            },
+            "reboot": {
+                "name": "Hauskraftwerk neu starten"
+            },
+            "check-for-updates": {
+                "name": "Updates suchen und installieren"
             }
         },
         "number": {
@@ -1044,6 +1122,54 @@
             },
             "emergency-power-reserve": {
                 "name": "Notstromreserve"
+            },
+            "pset-limit-charge": {
+                "name": "Maximale Ladeleistung"
+            },
+            "pset-limit-discharge": {
+                "name": "Maximale Entladeleistung"
+            },
+            "pset-limit-discharge-minimum": {
+                "name": "Untere Lade-/Entladeschwelle"
+            },
+            "manual-charge-target": {
+                "name": "Energiemenge für manuelle Speicherladung"
+            },
+            "power-target": {
+                "name": "Leistung für Betriebsmodus"
+            },
+            "price-charging-limit": {
+                "name": "Preisschwelle für preisbasiertes Laden"
+            },
+            "price-charging-soc": {
+                "name": "Preisbasiertes Laden bis Ladezustand"
+            },
+            "emergency-delay": {
+                "name": "Notstromverzögerung"
+            },
+            "emergency-wallbox-min-power": {
+                "name": "Startwert der Wallbox-Ladeleistung pro Phase bei Notstrom"
+            },
+            "emergency-wallbox-max-power": {
+                "name": "Max. Wallbox-Ladeleistung pro Phase bei Notstrom"
+            },
+            "emergency-wallbox-energy": {
+                "name": "Reservierte Batteriekapazität für den Hausverbrauch bei Notstrom"
+            },
+            "battery-before-car-soc": {
+                "name": "Batterie zuerst bis Ladezustand"
+            },
+            "wallbox-min-charge-current": {
+                "name": "Minimaler Ladestrom"
+            },
+            "wallbox-charge-stop-hysteresis": {
+                "name": "Haltezeit Mindeststrom"
+            },
+            "wallbox-fallback-current": {
+                "name": "Maximaler Ladestrom ohne Verbindung"
+            },
+            "wallbox-car-soc": {
+                "name": "Ladezustand des Fahrzeugs"
             }
         },
         "select": {
@@ -1054,6 +1180,58 @@
                     "curtailed": "Ansonsten abzuregelnde Leistung",
                     "no_surplus": "Keinen Überschuss verwenden"
                 }
+            },
+            "power-mode": {
+                "name": "Betriebsmodus",
+                "state": {
+                    "normal": "Normalbetrieb",
+                    "idle": "Leerlauf",
+                    "discharge": "Entladen",
+                    "charge": "Laden",
+                    "charge_grid": "Laden aus dem Netz"
+                }
+            },
+            "idle-period-type": {
+                "name": "Sperrzeit {number} Art",
+                "state": {
+                    "charge": "Ladesperrzeit",
+                    "discharge": "Entladesperrzeit"
+                }
+            },
+            "wallbox-charge-strategy": {
+                "name": "Ladestrategie",
+                "state": {
+                    "immediate": "Sofort",
+                    "delayed": "Verzögert",
+                    "disabled": "Deaktiviert"
+                }
+            },
+            "wallbox-number-phases": {
+                "name": "Phasen"
+            },
+            "wallbox-key-lock-mode": {
+                "name": "Schlüsselschalter",
+                "state": {
+                    "locked": "Sperrmodus",
+                    "sun": "Sonnenmodus",
+                    "deactivated": "Deaktiviert"
+                }
+            },
+            "wallbox-bidi-strategy": {
+                "name": "Strategie für bidirektionales Laden",
+                "state": {
+                    "car": "Fahrzeug entscheidet",
+                    "cost": "Kostenoptimiert",
+                    "solar": "PV-optimiert"
+                }
+            }
+        },
+        "time": {
+            "idle-period-start": {
+                "name": "Sperrzeit {number} von"
+            },
+            "idle-period-stop": {
+                "name": "Sperrzeit {number} bis"
             }
         }
     },
@@ -1177,6 +1355,58 @@
                 "temperature": {
                     "name": "Temperatur (°C)",
                     "description": "Mindesttemperatur des Wassers im Zeitfenster, 35 bis 65 °C."
+                }
+            }
+        },
+        "set_idle_period": {
+            "name": "Sperrzeit anlegen oder ändern",
+            "description": "Sperrt zu bestimmten Zeiten das Laden oder das Entladen der Batterie. Gibt es bereits eine Sperrzeit mit diesem Namen, wird sie geändert, nicht angegebene Einstellungen bleiben dabei unverändert. Sperrzeiten wirken nur, solange „Sperrzeiten anwenden“ eingeschaltet ist. Sperrzeiten gleicher Art sollten sich nicht überschneiden, sonst berücksichtigt das Hauskraftwerk nur die erste.",
+            "fields": {
+                "device_id": {
+                    "name": "E3DC-Geräte-ID",
+                    "description": "Geräte-ID des Hauskraftwerks, zu finden in der YAML-Ansicht oder in der Adresse der Geräteseite."
+                },
+                "name": {
+                    "name": "Name",
+                    "description": "Name der Sperrzeit, im Portal heißt er „Beschreibung“."
+                },
+                "type": {
+                    "name": "Art",
+                    "description": "Was während der Sperrzeit gesperrt ist. Für eine neue Sperrzeit erforderlich."
+                },
+                "active": {
+                    "name": "Aktiv",
+                    "description": "Schaltet die Sperrzeit ein oder aus. Eine neue ist ohne Angabe eingeschaltet."
+                },
+                "weekdays": {
+                    "name": "Wochentage",
+                    "description": "Tage, an denen die Sperrzeit beginnt. Eine neue gilt ohne Angabe an allen Tagen."
+                },
+                "start": {
+                    "name": "Von",
+                    "description": "Beginn der Sperrzeit. Für eine neue Sperrzeit erforderlich."
+                },
+                "stop": {
+                    "name": "Bis",
+                    "description": "Ende der Sperrzeit, am nächsten Tag, wenn es vor dem Beginn liegt. Für eine neue Sperrzeit erforderlich."
+                }
+            }
+        },
+        "delete_idle_period": {
+            "name": "Sperrzeit löschen",
+            "description": "Löscht eine Sperrzeit endgültig. Anzugeben ist entweder ihr Name oder ihre Nummer.",
+            "fields": {
+                "device_id": {
+                    "name": "E3DC-Geräte-ID",
+                    "description": "Geräte-ID des Hauskraftwerks, zu finden in der YAML-Ansicht oder in der Adresse der Geräteseite."
+                },
+                "name": {
+                    "name": "Name",
+                    "description": "Name der Sperrzeit."
+                },
+                "number": {
+                    "name": "Nummer",
+                    "description": "Nummer der Sperrzeit wie in den Namen ihrer Entitäten. Die Nummern aller folgenden ändern sich."
                 }
             }
         },

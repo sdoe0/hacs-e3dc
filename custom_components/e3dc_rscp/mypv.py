@@ -23,10 +23,7 @@ from typing import Any, Final
 from e3dc._rscpTags import RscpTag, RscpType
 
 from .rscp_item import RscpItem
-
-# The lowest bit is Monday. This is not documented but assumed, because the idle periods
-# of the E3DC count from Monday as well.
-WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+from .schedule import format_time, to_seconds, weekday_bits, weekday_names
 
 # Names and numbers of the surplus modes. E3DC does not document them. They are taken from
 # the texts of the portal my.e3dc.com, which contain two sets of numbers. The number that
@@ -71,18 +68,14 @@ def _changed(item: RscpItem, tag: RscpTag, value: Any) -> RscpItem:
 
 def _time_of_day(seconds: int | None) -> str | None:
     """Convert seconds since midnight to a readable time."""
-    if seconds is None:
-        return None
-    return f"{seconds // 3600:02}:{seconds // 60 % 60:02}"
+    return None if seconds is None else format_time(seconds)
 
 
 def _window_value(name: str, value: Any) -> Any:
     """Convert the setting of a time window to the value which the E3DC expects."""
     if name == "weekdays":
-        return sum(1 << WEEKDAYS.index(day) for day in set(value))
-    if isinstance(value, time):
-        return value.hour * 3600 + value.minute * 60 + value.second
-    return value
+        return weekday_bits(value)
+    return to_seconds(value) if isinstance(value, time) else value
 
 
 @dataclass(frozen=True)
@@ -158,15 +151,14 @@ class MyPvDevice:
         """Return the time windows in which a minimum temperature is guaranteed."""
         windows: list[dict[str, Any]] = []
         for number, item in enumerate(self._window_items, 1):
-            weekdays = _value(item, RscpTag.MYPV_DEVICE_BOOST_WEEKDAYS) or 0
             windows.append(
                 {
                     "window": number,
                     "name": _value(item, RscpTag.MYPV_DEVICE_BOOST_NAME),
                     "active": _value(item, RscpTag.MYPV_DEVICE_BOOST_ACTIVE),
-                    "weekdays": [
-                        day for bit, day in enumerate(WEEKDAYS) if weekdays & 1 << bit
-                    ],
+                    "weekdays": weekday_names(
+                        _value(item, RscpTag.MYPV_DEVICE_BOOST_WEEKDAYS) or 0
+                    ),
                     "start": _time_of_day(
                         _value(item, RscpTag.MYPV_DEVICE_BOOST_START)
                     ),
@@ -198,8 +190,8 @@ class MyPvDevice:
     def with_window(self, number: int, settings: dict[str, Any]) -> MyPvDevice:
         """Return a copy of the device with changed settings of a time window.
 
-        Possible settings are active, weekdays (as in WEEKDAYS), start and stop (time of
-        day) and temperature (in °C).
+        Possible settings are active, weekdays (names), start and stop (time of day)
+        and temperature (in °C).
         """
         items = list(self._window_items)
         if not 1 <= number <= len(items):

@@ -6,10 +6,12 @@ import logging
 from typing import Any, Final
 
 from homeassistant.components.button import (
+    ButtonDeviceClass,
     ButtonEntity,
     ButtonEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -36,7 +38,51 @@ class E3DCButtonEntityDescription(ButtonEntityDescription):
     ) = None
 
 
-BUTTONS: Final[tuple[E3DCButtonEntityDescription, ...]] = ()  # None yet
+BUTTONS: Final[tuple[E3DCButtonEntityDescription, ...]] = (
+    E3DCButtonEntityDescription(
+        key="confirm-errors",
+        translation_key="confirm-errors",
+        icon="mdi:alert-circle-check-outline",
+        entity_category=EntityCategory.CONFIG,
+        async_press_action=lambda coordinator: coordinator.async_send_command(
+            "EMS_REQ_CONFIRM_ERRORS"
+        ),
+    ),
+    # These interrupt the operation of the E3DC, so they have to be enabled first.
+    E3DCButtonEntityDescription(
+        key="restart-application",
+        translation_key="restart-application",
+        icon="mdi:restart",
+        device_class=ButtonDeviceClass.RESTART,
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        async_press_action=lambda coordinator: coordinator.async_send_command(
+            "SYS_REQ_RESTART_APPLICATION"
+        ),
+    ),
+    E3DCButtonEntityDescription(
+        key="reboot",
+        translation_key="reboot",
+        icon="mdi:restart-alert",
+        device_class=ButtonDeviceClass.RESTART,
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        async_press_action=lambda coordinator: coordinator.async_send_command(
+            "SYS_REQ_SYSTEM_REBOOT"
+        ),
+    ),
+    E3DCButtonEntityDescription(
+        key="check-for-updates",
+        translation_key="check-for-updates",
+        icon="mdi:update",
+        device_class=ButtonDeviceClass.UPDATE,
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        async_press_action=lambda coordinator: coordinator.async_send_command(
+            "UM_REQ_CHECK_FOR_UPDATES"
+        ),
+    ),
+)
 
 
 async def async_setup_entry(

@@ -39,10 +39,15 @@ _NUMBERS: Final[dict[int, struct.Struct]] = {
     RscpType.Double64.value: struct.Struct("<d"),
 }
 _FLOATS: Final = (RscpType.Float32.value, RscpType.Double64.value)
+_ANSWER_BIT: Final = 0x00800000
 _BYTES: Final = (RscpType.ByteArray.value, RscpType.Bitfield.value)
 
 _TAG_NAMES: Final[dict[int, str]] = {**EXTRA_TAGS, **{t.value: t.name for t in RscpTag}}
-_TAG_VALUES: Final[dict[str, int]] = {name: tag for tag, name in _TAG_NAMES.items()}
+# Both names are valid if pye3dc uses a different one than EXTRA_TAGS.
+_TAG_VALUES: Final[dict[str, int]] = {
+    **{name: tag for tag, name in EXTRA_TAGS.items()},
+    **{t.name: t.value for t in RscpTag},
+}
 _TYPE_NAMES: Final[dict[int, str]] = {t.value: t.name for t in RscpType}
 _TYPES: Final = {t.name.upper(): t for t in RscpType} | {"NONE": RscpType.NoneType}
 _ERROR_NAMES: Final[dict[int, str]] = {e.value: e.name for e in RscpError}
@@ -73,6 +78,11 @@ class RscpRequestError(Exception):
 def tag_name(tag: int) -> str:
     """Return the name of a tag or its number if it is unknown."""
     return _TAG_NAMES.get(tag, f"0x{tag:08X}")
+
+
+def answer_tag(tag: int) -> int:
+    """Return the tag with which the E3DC answers a request."""
+    return tag | _ANSWER_BIT
 
 
 def parse_tag(tag: int | str) -> int:
@@ -132,12 +142,17 @@ class RscpItem:
             raise ValueError(f"truncated RSCP item {tag_name(tag)}")
         if rscp_type != RscpType.Container.value:
             return cls(tag, rscp_type, bytes(content))
+        return cls.container(tag, cls.decode_all(content))
 
-        children: list[RscpItem] = []
+    @classmethod
+    def decode_all(cls, data: bytes | memoryview) -> tuple[RscpItem, ...]:
+        """Decode all items, there may be any number of them one after the other."""
+        items: list[RscpItem] = []
+        content = memoryview(data)
         while content:
-            children.append(cls.decode(content))
-            content = content[children[-1].size :]
-        return cls.container(tag, children)
+            items.append(cls.decode(content))
+            content = content[items[-1].size :]
+        return tuple(items)
 
     def encode(self) -> bytes:
         """Encode the item including all of its children."""

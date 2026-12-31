@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from unittest.mock import MagicMock
 
 import pytest
@@ -34,7 +35,9 @@ def config_entry(hass) -> MockConfigEntry:
 
 
 @pytest.fixture
-def coordinator(hass, config_entry, monkeypatch) -> E3DCCoordinator:
+async def coordinator(
+    hass, config_entry, monkeypatch
+) -> AsyncGenerator[E3DCCoordinator]:
     """Return a coordinator with a mocked proxy object."""
     proxy = MagicMock()
     monkeypatch.setattr(coordinator_module, "E3DCProxy", lambda *args, **kwargs: proxy)
@@ -44,4 +47,6 @@ def coordinator(hass, config_entry, monkeypatch) -> E3DCCoordinator:
     finally:
         config_entries.current_entry.reset(token)
     coord.data = coord._mydata
-    return coord
+    yield coord
+    # Entities may have registered listeners, these start regular updates.
+    await coord.async_shutdown()

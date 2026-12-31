@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta, datetime
 from functools import partial
 import logging
@@ -35,6 +36,7 @@ from custom_components.e3dc_rscp.utils import (
     finite_float_or_none,
 )
 
+from .actuators import Actuator
 from .const import (
     CONF_RSCPKEY,
     CONF_CREATE_BATTERY_DEVICES,
@@ -61,8 +63,25 @@ from .e3dc_proxy import (
     E3DCProxy,
 )
 from .battery_manager import E3DCBatteryManager, E3DCBattery, E3DCBatteryPack
+from .idle_periods import (
+    IdlePeriod,
+    IdlePeriodReader,
+    IdlePeriods,
+    same_periods,
+    write_request as idle_periods_request,
+)
 from .mypv import MyPvDevice
+from .power_limits import (
+    CHARGE,
+    DISCHARGE,
+    LockMemory,
+    PowerLimits,
+    observe,
+    remove_lock,
+    set_lock,
+)
 from .rscp_item import RscpItem
+from .settings import SETTINGS, WALLBOX_SETTINGS, Setting, is_same
 
 _LOGGER = logging.getLogger(__name__)
 _STAT_REFRESH_INTERVAL = 60
@@ -73,6 +92,8 @@ _EMERGENCY_POWER_RESERVE_REFRESH_INTERVAL = 60
 _CAPABILITY_RETRY_BASE_INTERVAL = 60
 _MAX_CAPABILITY_RETRIES = 3
 _MAX_CAPABILITY_RETRY_INTERVAL = 900
+# Changes are read back up to this number of times, once per second
+_MAX_VERIFICATIONS = 5
 UPDATE_STATUS_MAP: Final[dict[int, str]] = {
     0: "idle",
     1: "checking",
@@ -189,6 +210,7 @@ class E3DCWallbox(TypedDict):
 
     index: int
     key: str
+    type: int
     deviceInfo: DeviceInfo
     lowerCurrentLimit: int
     upperCurrentLimit: int
@@ -232,6 +254,17 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.mypv_devices: dict[str, MyPvDevice] = {}
         self._mypv_found: bool = False
         self._mypv_lock = asyncio.Lock()
+        # Values by key, the ones of the wallboxes are stored below their own key
+        self.settings: dict[str, dict[str, Any]] = {}
+        self._pollable_settings: dict[str, tuple[Setting, ...]] = {}
+        self._settings_lock = asyncio.Lock()
+        self.system_specs: dict[str, int] = {}
+        self.power_limits: PowerLimits | None = None
+        self._power_limits_lock = asyncio.Lock()
+        self._lock_memory: LockMemory | None = None
+        self._idle_period_reader = IdlePeriodReader()
+        self._idle_periods_lock = asyncio.Lock()
+        self.actuators: dict[int, Actuator] = {}
 
         # Initialize battery manager
         self.battery_manager = E3DCBatteryManager(
@@ -254,6 +287,9 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._mydata["set-power-mode"] = SetPowerMode.NORMAL.value
         self._mydata["set-power-value"] = None
+        # Only used by the entities, they are not stored in the E3DC.
+        self._mydata["power-target"] = None
+        self._mydata["manual-charge-target"] = None
 
         scan_interval = int(
             config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
@@ -315,6 +351,7 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._load_timezone_settings()
         await self._async_detect_capabilities()
         await self._load_static_system_info()
+        await self._load_system_specs()
 
     def _log_loader_error(self, key: str, message: str, ex: Exception) -> None:
         """Log a polling failure once as warning, afterwards as debug."""
@@ -641,6 +678,15 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
         self._mydata["sys-ip-address"] = network_data.get("ip_address")
 
+    async def _load_system_specs(self) -> None:
+        """Load the limits of the settings once at connect time."""
+        try:
+            self.system_specs = await self.hass.async_add_executor_job(
+                self.proxy.get_system_specs
+            )
+        except HomeAssistantError as ex:
+            self._log_loader_error("system_specs", "Failed to load system specs", ex)
+
     async def async_identify_farm(self, hass: HomeAssistant) -> None:
         """Identify if device is part of a farm and initiate farm controller configuration if so."""
 
@@ -700,6 +746,7 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 wallbox: E3DCWallbox = {
                     "index": wallbox_index,
                     "key": unique_id,
+                    "type": wallboxType,
                     "deviceInfo": deviceInfo,
                     "lowerCurrentLimit": request_data["lowerCurrentLimit"],
                     "upperCurrentLimit": request_data["upperCurrentLimit"],
@@ -707,6 +754,9 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.wallboxes.append(wallbox)
             else:
                 _LOGGER.debug("No Wallbox with index %s has been found", wallbox_index)
+
+        if self.wallboxes:
+            await self._load_and_process_settings()
 
     async def async_identify_sgready(self) -> None:
         """Identify availability of SG Ready support."""
@@ -930,6 +980,8 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._update_guard_powersettings is False:
             _LOGGER.debug("Poll power settings")
             await self._load_and_process_power_settings()
+            if self.power_limits is not None:
+                self._lock_memory = observe(self._lock_memory, self.power_limits)
         else:
             _LOGGER.debug("Not polling powersettings, they are updating right now")
 
@@ -968,7 +1020,18 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Polling my-PV devices")
             await self._load_and_process_mypv()
 
+        # The same applies to units without smart home actuators.
+        if self.actuators or slow_due:
+            _LOGGER.debug("Polling smart home actuators")
+            await self._load_and_process_actuators()
+
         if medium_due:
+            _LOGGER.debug("Polling settings")
+            await self._load_and_process_settings()
+
+            _LOGGER.debug("Polling idle periods")
+            await self._load_and_process_idle_periods()
+
             _LOGGER.debug("Polling DCDC converter data")
             await self._load_and_process_dcdc_data()
 
@@ -1033,6 +1096,18 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.warning("Failed to load power settings, not updating data: %s", ex)
             return
 
+        self._process_power_settings(power_settings)
+
+    def _process_power_settings(self, power_settings: dict[str, Any]) -> None:
+        """Store the power settings."""
+        self.power_limits = PowerLimits(
+            used=bool(power_settings["powerLimitsUsed"]),
+            charge=power_settings["maxChargePower"],
+            discharge=power_settings["maxDischargePower"],
+            start=power_settings["dischargeStartPower"],
+        )
+        self._mydata["battery-charge-lock"] = self.power_limits.is_locked(CHARGE)
+        self._mydata["battery-discharge-lock"] = self.power_limits.is_locked(DISCHARGE)
         self._mydata["pset-limit-charge"] = power_settings["maxChargePower"]
         self._mydata["pset-limit-discharge"] = power_settings["maxDischargePower"]
         self._mydata["pset-limit-discharge-minimum"] = power_settings[
@@ -1224,6 +1299,68 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Store the my-PV devices, from the first one on they are polled each time."""
         self.mypv_devices = devices
         self._mypv_found = self._mypv_found or bool(devices)
+
+    async def _load_and_process_actuators(self) -> None:
+        """Load the smart home actuators."""
+        try:
+            self.actuators = await self.hass.async_add_executor_job(
+                self.proxy.get_actuators
+            )
+        except HomeAssistantError as ex:
+            self._log_loader_error("actuators", "Failed to load actuators", ex)
+
+    async def _load_and_process_settings(self) -> None:
+        """Load the settings of the E3DC and its wallboxes."""
+        async with self._settings_lock:
+            for wallbox in (None, *self.wallboxes):
+                await self._async_poll_settings(wallbox)
+
+    async def _async_poll_settings(self, wallbox: E3DCWallbox | None) -> None:
+        """Load all settings except for those which are known to be unsupported."""
+        key = wallbox["key"] if wallbox else ""
+        wanted = self._pollable_settings.get(
+            key, WALLBOX_SETTINGS if wallbox else SETTINGS
+        )
+        if not wanted:
+            return
+        try:
+            values, unsupported = await self._async_get_settings(wanted, wallbox)
+        except HomeAssistantError as ex:
+            self._log_loader_error(f"settings_{key}", "Failed to load settings", ex)
+            return
+        self.settings[key] = values
+        self._pollable_settings[key] = tuple(
+            setting for setting in wanted if setting.key not in unsupported
+        )
+
+    async def _async_get_settings(
+        self, wanted: tuple[Setting, ...], wallbox: E3DCWallbox | None
+    ) -> tuple[dict[str, Any], set[str]]:
+        """Return the values of settings and the keys of unsupported ones."""
+        return await self.hass.async_add_executor_job(
+            self.proxy.get_settings, wanted, wallbox["index"] if wallbox else None
+        )
+
+    async def _load_and_process_idle_periods(self) -> None:
+        """Load the idle periods unless they are being changed right now."""
+        if self._idle_periods_lock.locked():
+            return
+        try:
+            await self._async_read_idle_periods()
+        except HomeAssistantError as ex:
+            self._log_loader_error("idle_periods", "Failed to load idle periods", ex)
+
+    async def _async_read_idle_periods(self, written: bool = False) -> None:
+        """Read and evaluate the idle periods."""
+        self._idle_period_reader.update(
+            await self.hass.async_add_executor_job(self.proxy.get_idle_periods), written
+        )
+
+    @property
+    def idle_periods(self) -> tuple[IdlePeriod, ...]:
+        """Return the idle periods, there are none if they are not known."""
+        current = self._idle_period_reader.current
+        return current.periods if current else ()
 
     async def _load_and_process_powermeters_data(self) -> None:
         """Load and process additional sources to existing data."""
@@ -2018,6 +2155,39 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         _LOGGER.debug("Manual charging start command has been sent.")
 
+    async def async_switch_manual_charge(self, on: bool) -> bool:
+        """Charge the amount of energy which has been set by the entity or stop it."""
+        energy = int(self._mydata["manual-charge-target"] or 0) if on else 0
+        if on and energy <= 0:
+            raise ServiceValidationError(
+                "Set the amount of energy for the manual charge first"
+            )
+        await self.async_manual_charge(energy)
+        return True
+
+    async def async_set_manual_charge_target(self, energy_wh: int) -> bool:
+        """Set the amount of energy for the next manual charge."""
+        self._mydata["manual-charge-target"] = energy_wh
+        return True
+
+    async def async_select_power_mode(self, mode: SetPowerMode) -> None:
+        """Set the power mode using the power which has been set by the entity."""
+        power = None
+        if mode not in (SetPowerMode.NORMAL, SetPowerMode.IDLE):
+            power = int(self._mydata["power-target"] or 0)
+            if power <= 0:
+                raise ServiceValidationError("Set the power for this mode first")
+        await self.async_set_power_mode(mode, power)
+        self.async_update_listeners()
+
+    async def async_set_power_target(self, power: int) -> bool:
+        """Set the power for the power modes, a running one is adjusted."""
+        self._mydata["power-target"] = power
+        mode = SetPowerMode.get_enum(self._mydata["set-power-mode"])
+        if mode is not None and self._mydata["set-power-value"] is not None:
+            await self.async_select_power_mode(mode)
+        return True
+
     async def async_change_mypv_device(
         self, serial: str, change: Callable[[MyPvDevice], MyPvDevice]
     ) -> None:
@@ -2053,6 +2223,167 @@ class E3DCCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         await self._load_and_process_mypv()
         self.async_update_listeners()
+
+    async def async_change_setting(
+        self, key: str, value: Any, wallbox: E3DCWallbox | None = None
+    ) -> None:
+        """Change a setting and check whether the E3DC took it over."""
+        _LOGGER.debug("Changing %s to %s", key, value)
+        settings = WALLBOX_SETTINGS if wallbox else SETTINGS
+        setting = next(setting for setting in settings if setting.key == key)
+
+        async with self._settings_lock:
+            await self.hass.async_add_executor_job(
+                self.proxy.change_setting,
+                setting,
+                value,
+                wallbox["index"] if wallbox else None,
+            )
+            # The answers are not consistent, so check the actual value.
+            for _ in range(_MAX_VERIFICATIONS):
+                values, _unsupported = await self._async_get_settings(
+                    (setting,), wallbox
+                )
+                stored = self.settings.setdefault(wallbox["key"] if wallbox else "", {})
+                stored.update(values)
+                self.async_update_listeners()
+                if is_same(values.get(key), value):
+                    _LOGGER.debug("Successfully changed %s to %s", key, value)
+                    return
+                await asyncio.sleep(1)
+
+        raise HomeAssistantError(f"The E3DC did not take over the new value of {key}")
+
+    async def async_set_battery_lock(self, direction: str, locked: bool) -> bool:
+        """Lock charging or discharging the battery or remove this lock."""
+
+        def change(current: PowerLimits) -> tuple[PowerLimits, LockMemory | None]:
+            if current.is_locked(direction) == locked:
+                return current, self._lock_memory
+            action = set_lock if locked else remove_lock
+            e3dc = self.proxy.e3dc
+            unlimited = PowerLimits(
+                used=True,
+                charge=e3dc.maxBatChargePower or current.charge,
+                discharge=e3dc.maxBatDischargePower or current.discharge,
+                start=(
+                    current.start
+                    if e3dc.startDischargeDefault is None
+                    else e3dc.startDischargeDefault
+                ),
+            )
+            return action(current, direction, unlimited, self._lock_memory)
+
+        await self._async_change_power_limits(
+            change, lambda limits: limits.is_locked(direction) == locked
+        )
+        return True
+
+    async def async_change_power_limits(self, **changes: Any) -> bool:
+        """Change single limits, possible names are the ones of PowerLimits."""
+        await self._async_change_power_limits(
+            lambda current: (replace(current, **changes), self._lock_memory),
+            lambda limits: all(
+                getattr(limits, name) == value for name, value in changes.items()
+            ),
+        )
+        return True
+
+    async def _async_change_power_limits(
+        self,
+        change: Callable[[PowerLimits], tuple[PowerLimits, LockMemory | None]],
+        is_effective: Callable[[PowerLimits], bool],
+    ) -> None:
+        """Change the limits of the battery and check whether the E3DC took them over."""
+        async with self._power_limits_lock:
+            self._update_guard_powersettings = True
+            try:
+                current = await self._async_read_power_limits()
+                target, memory = change(current)
+                if target == current:
+                    return
+                _LOGGER.debug("Changing power limits from %s to %s", current, target)
+                await self.hass.async_add_executor_job(
+                    self.proxy.change_power_limits, current, target
+                )
+                for _ in range(_MAX_VERIFICATIONS):
+                    limits = await self._async_read_power_limits()
+                    if is_effective(limits):
+                        if memory is not None and memory.locked == target:
+                            # The E3DC may have adjusted other limits.
+                            memory = replace(memory, locked=limits)
+                        self._lock_memory = observe(memory, limits)
+                        _LOGGER.debug("Successfully changed the power limits")
+                        return
+                    await asyncio.sleep(1)
+            finally:
+                self._update_guard_powersettings = False
+                self.async_update_listeners()
+
+        raise HomeAssistantError("The E3DC did not take over the power limits")
+
+    async def _async_read_power_limits(self) -> PowerLimits:
+        """Return the current limits of the battery."""
+        self._process_power_settings(
+            await self.hass.async_add_executor_job(self.proxy.get_power_settings)
+        )
+        assert self.power_limits is not None
+        return self.power_limits
+
+    async def async_change_idle_periods(
+        self, change: Callable[[IdlePeriods], tuple[IdlePeriod, ...]]
+    ) -> None:
+        """Change the idle periods and check whether the E3DC took them over."""
+        async with self._idle_periods_lock:
+            # All periods are written at once, so they have to be known for sure.
+            for _ in range(3):
+                await self._async_read_idle_periods()
+                current = self._idle_period_reader.current
+                if current is not None:
+                    break
+                await asyncio.sleep(1)
+            else:
+                raise HomeAssistantError(
+                    "The E3DC does not report its idle periods completely at the moment. "
+                    "Nothing has been changed, because existing ones could get lost."
+                )
+            self.async_update_listeners()
+
+            try:
+                periods = change(current)
+                request = idle_periods_request(current, periods)
+            except ValueError as ex:
+                raise ServiceValidationError(
+                    f"Cannot change the idle periods: {ex}"
+                ) from ex
+            if periods == current.periods:
+                return
+
+            _LOGGER.debug("Changing idle periods to %s", periods)
+            await self.hass.async_add_executor_job(self.proxy.set_idle_periods, request)
+            try:
+                for _ in range(_MAX_VERIFICATIONS):
+                    await self._async_read_idle_periods(written=not periods)
+                    current = self._idle_period_reader.current
+                    if current and same_periods(current.periods, periods):
+                        _LOGGER.debug("Successfully changed the idle periods")
+                        return
+                    await asyncio.sleep(1)
+            finally:
+                self.async_update_listeners()
+
+        raise HomeAssistantError("The E3DC did not take over the idle periods")
+
+    async def async_switch_actuator(self, index: int, on: bool) -> None:
+        """Turn a smart home actuator on or off."""
+        await self.hass.async_add_executor_job(self.proxy.switch_actuator, index, on)
+        await self._load_and_process_actuators()
+        self.async_update_listeners()
+
+    async def async_send_command(self, tag: str) -> bool:
+        """Trigger an action of the E3DC."""
+        await self.hass.async_add_executor_job(self.proxy.send_command, tag)
+        return True
 
     async def async_send_telegram(self, request: RscpItem) -> dict[str, Any]:
         """Send any RSCP request and return the answer."""
